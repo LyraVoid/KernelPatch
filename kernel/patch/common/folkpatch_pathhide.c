@@ -11,6 +11,7 @@
 #include <linux/string.h>
 #include <linux/vmalloc.h>
 #include <kputils.h>
+#include <kp_spinlock.h>
 #include <uapi/asm-generic/errno.h>
 #include <uapi/asm-generic/unistd.h>
 #include <syscall.h>
@@ -77,7 +78,7 @@ static int folkpatch_pathhide_should_filter(void)
     uid_t uid = current_uid();
     int i;
     int result = 1;
-    unsigned long flags = spin_lock_irqsave(&pathhide.lock);
+    unsigned long flags = kp_private_spin_lock(&pathhide.lock);
 
     if (!pathhide.enabled || uid == pathhide.manager_uid) result = 0;
     else if (!pathhide.uid_mode)
@@ -93,7 +94,7 @@ static int folkpatch_pathhide_should_filter(void)
             }
         }
     }
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return result;
 }
 
@@ -101,14 +102,14 @@ static int folkpatch_pathhide_is_blocked(const char *path)
 {
     int i;
     int blocked = 0;
-    unsigned long flags = spin_lock_irqsave(&pathhide.lock);
+    unsigned long flags = kp_private_spin_lock(&pathhide.lock);
     for (i = 0; i < pathhide.path_count; i++) {
         if (folkpatch_pathhide_match(path, pathhide.paths[i])) {
             blocked = 1;
             break;
         }
     }
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return blocked;
 }
 
@@ -258,19 +259,19 @@ long folkpatch_pathhide_add(const char __user *path)
 
     if (len < 0) return len;
     folkpatch_pathhide_state_init();
-    flags = spin_lock_irqsave(&pathhide.lock);
+    flags = kp_private_spin_lock(&pathhide.lock);
     for (i = 0; i < pathhide.path_count; i++) {
         if (!strcmp(pathhide.paths[i], value)) {
-            spin_unlock_irqrestore(&pathhide.lock, flags);
+            kp_private_spin_unlock(&pathhide.lock, flags);
             return 0;
         }
     }
     if (pathhide.path_count >= FOLKPATCH_PATHHIDE_MAX_PATHS) {
-        spin_unlock_irqrestore(&pathhide.lock, flags);
+        kp_private_spin_unlock(&pathhide.lock, flags);
         return -ENOSPC;
     }
     memcpy(pathhide.paths[pathhide.path_count++], value, len + 1);
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return 0;
 }
 
@@ -283,18 +284,18 @@ long folkpatch_pathhide_remove(const char __user *path)
 
     if (len < 0) return len;
     folkpatch_pathhide_state_init();
-    flags = spin_lock_irqsave(&pathhide.lock);
+    flags = kp_private_spin_lock(&pathhide.lock);
     for (i = 0; i < pathhide.path_count; i++) {
         if (!strcmp(pathhide.paths[i], value)) {
             pathhide.path_count--;
             if (i != pathhide.path_count)
                 memcpy(pathhide.paths[i], pathhide.paths[pathhide.path_count],
                        FOLKPATCH_PATHHIDE_MAX_PATH_LEN);
-            spin_unlock_irqrestore(&pathhide.lock, flags);
+            kp_private_spin_unlock(&pathhide.lock, flags);
             return 0;
         }
     }
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return -ENOENT;
 }
 
@@ -310,14 +311,14 @@ long folkpatch_pathhide_list(char __user *out, int out_len)
     folkpatch_pathhide_state_init();
     snapshot = vmalloc(FOLKPATCH_PATHHIDE_MAX_PATHS * FOLKPATCH_PATHHIDE_MAX_PATH_LEN);
     if (!snapshot) return -ENOMEM;
-    flags = spin_lock_irqsave(&pathhide.lock);
+    flags = kp_private_spin_lock(&pathhide.lock);
     for (i = 0; i < pathhide.path_count; i++) {
         int remaining = FOLKPATCH_PATHHIDE_MAX_PATHS * FOLKPATCH_PATHHIDE_MAX_PATH_LEN - pos;
         int written = snprintf(snapshot + pos, remaining, "%s\n", pathhide.paths[i]);
         if (written < 0 || written >= remaining) break;
         pos += written;
     }
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     if (pos > out_len) {
         vfree(snapshot);
         return -ENOBUFS;
@@ -330,9 +331,9 @@ long folkpatch_pathhide_list(char __user *out, int out_len)
 long folkpatch_pathhide_clear(void)
 {
     folkpatch_pathhide_state_init();
-    unsigned long flags = spin_lock_irqsave(&pathhide.lock);
+    unsigned long flags = kp_private_spin_lock(&pathhide.lock);
     pathhide.path_count = 0;
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return 0;
 }
 
@@ -343,10 +344,10 @@ long folkpatch_pathhide_enable(int enable)
         int rc = folkpatch_pathhide_init();
         if (rc) return rc;
     }
-    unsigned long flags = spin_lock_irqsave(&pathhide.lock);
+    unsigned long flags = kp_private_spin_lock(&pathhide.lock);
     if (enable) pathhide.manager_uid = current_uid();
     pathhide.enabled = !!enable;
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return 0;
 }
 
@@ -355,10 +356,10 @@ long folkpatch_pathhide_status(void)
     int enabled;
     int count;
     folkpatch_pathhide_state_init();
-    unsigned long flags = spin_lock_irqsave(&pathhide.lock);
+    unsigned long flags = kp_private_spin_lock(&pathhide.lock);
     enabled = pathhide.enabled;
     count = pathhide.path_count;
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return ((long)enabled << 32) | (unsigned int)count;
 }
 
@@ -369,19 +370,19 @@ long folkpatch_pathhide_uid_add(uid_t uid)
 
     if (!uid) return -EINVAL;
     folkpatch_pathhide_state_init();
-    flags = spin_lock_irqsave(&pathhide.lock);
+    flags = kp_private_spin_lock(&pathhide.lock);
     for (i = 0; i < pathhide.uid_count; i++) {
         if (pathhide.uids[i] == uid) {
-            spin_unlock_irqrestore(&pathhide.lock, flags);
+            kp_private_spin_unlock(&pathhide.lock, flags);
             return 0;
         }
     }
     if (pathhide.uid_count >= FOLKPATCH_PATHHIDE_MAX_UIDS) {
-        spin_unlock_irqrestore(&pathhide.lock, flags);
+        kp_private_spin_unlock(&pathhide.lock, flags);
         return -ENOSPC;
     }
     pathhide.uids[pathhide.uid_count++] = uid;
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return 0;
 }
 
@@ -392,16 +393,16 @@ long folkpatch_pathhide_uid_remove(uid_t uid)
 
     if (!uid) return -EINVAL;
     folkpatch_pathhide_state_init();
-    flags = spin_lock_irqsave(&pathhide.lock);
+    flags = kp_private_spin_lock(&pathhide.lock);
     for (i = 0; i < pathhide.uid_count; i++) {
         if (pathhide.uids[i] == uid) {
             pathhide.uid_count--;
             pathhide.uids[i] = pathhide.uids[pathhide.uid_count];
-            spin_unlock_irqrestore(&pathhide.lock, flags);
+            kp_private_spin_unlock(&pathhide.lock, flags);
             return 0;
         }
     }
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return -ENOENT;
 }
 
@@ -417,14 +418,14 @@ long folkpatch_pathhide_uid_list(char __user *out, int out_len)
     folkpatch_pathhide_state_init();
     snapshot = vmalloc(FOLKPATCH_PATHHIDE_MAX_UIDS * 12);
     if (!snapshot) return -ENOMEM;
-    flags = spin_lock_irqsave(&pathhide.lock);
+    flags = kp_private_spin_lock(&pathhide.lock);
     for (i = 0; i < pathhide.uid_count; i++) {
         int remaining = FOLKPATCH_PATHHIDE_MAX_UIDS * 12 - pos;
         int written = snprintf(snapshot + pos, remaining, "%u\n", pathhide.uids[i]);
         if (written < 0 || written >= remaining) break;
         pos += written;
     }
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     if (pos > out_len) {
         vfree(snapshot);
         return -ENOBUFS;
@@ -437,26 +438,26 @@ long folkpatch_pathhide_uid_list(char __user *out, int out_len)
 long folkpatch_pathhide_uid_clear(void)
 {
     folkpatch_pathhide_state_init();
-    unsigned long flags = spin_lock_irqsave(&pathhide.lock);
+    unsigned long flags = kp_private_spin_lock(&pathhide.lock);
     pathhide.uid_count = 0;
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return 0;
 }
 
 long folkpatch_pathhide_uid_mode(int enable)
 {
     folkpatch_pathhide_state_init();
-    unsigned long flags = spin_lock_irqsave(&pathhide.lock);
+    unsigned long flags = kp_private_spin_lock(&pathhide.lock);
     pathhide.uid_mode = !!enable;
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return 0;
 }
 
 long folkpatch_pathhide_filter_system(int enable)
 {
     folkpatch_pathhide_state_init();
-    unsigned long flags = spin_lock_irqsave(&pathhide.lock);
+    unsigned long flags = kp_private_spin_lock(&pathhide.lock);
     pathhide.filter_system = !!enable;
-    spin_unlock_irqrestore(&pathhide.lock, flags);
+    kp_private_spin_unlock(&pathhide.lock, flags);
     return 0;
 }

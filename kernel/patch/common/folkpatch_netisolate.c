@@ -10,6 +10,7 @@
 #include <linux/string.h>
 #include <linux/vmalloc.h>
 #include <kputils.h>
+#include <kp_spinlock.h>
 #include <syscall.h>
 #include <uapi/asm-generic/errno.h>
 #include <uapi/asm-generic/unistd.h>
@@ -46,7 +47,7 @@ static int folkpatch_netisolate_uid_selected(uid_t uid)
 {
     int i;
     int selected = 0;
-    unsigned long flags = spin_lock_irqsave(&netisolate.lock);
+    unsigned long flags = kp_private_spin_lock(&netisolate.lock);
     if (netisolate.enabled && uid != netisolate.manager_uid) {
         for (i = 0; i < netisolate.uid_count; i++) {
             if (netisolate.uids[i] == uid) {
@@ -55,7 +56,7 @@ static int folkpatch_netisolate_uid_selected(uid_t uid)
             }
         }
     }
-    spin_unlock_irqrestore(&netisolate.lock, flags);
+    kp_private_spin_unlock(&netisolate.lock, flags);
     return selected;
 }
 
@@ -136,10 +137,10 @@ long folkpatch_netisolate_enable(int enable)
         int rc = folkpatch_netisolate_init();
         if (rc) return rc;
     }
-    unsigned long flags = spin_lock_irqsave(&netisolate.lock);
+    unsigned long flags = kp_private_spin_lock(&netisolate.lock);
     if (enable) netisolate.manager_uid = current_uid();
     netisolate.enabled = !!enable;
-    spin_unlock_irqrestore(&netisolate.lock, flags);
+    kp_private_spin_unlock(&netisolate.lock, flags);
     return 0;
 }
 
@@ -148,10 +149,10 @@ long folkpatch_netisolate_status(void)
     int enabled;
     int count;
     folkpatch_netisolate_state_init();
-    unsigned long flags = spin_lock_irqsave(&netisolate.lock);
+    unsigned long flags = kp_private_spin_lock(&netisolate.lock);
     enabled = netisolate.enabled;
     count = netisolate.uid_count;
-    spin_unlock_irqrestore(&netisolate.lock, flags);
+    kp_private_spin_unlock(&netisolate.lock, flags);
     return ((long)enabled << 32) | (unsigned int)count;
 }
 
@@ -162,19 +163,19 @@ long folkpatch_netisolate_uid_add(uid_t uid)
 
     if (!uid) return -EINVAL;
     folkpatch_netisolate_state_init();
-    flags = spin_lock_irqsave(&netisolate.lock);
+    flags = kp_private_spin_lock(&netisolate.lock);
     for (i = 0; i < netisolate.uid_count; i++) {
         if (netisolate.uids[i] == uid) {
-            spin_unlock_irqrestore(&netisolate.lock, flags);
+            kp_private_spin_unlock(&netisolate.lock, flags);
             return 0;
         }
     }
     if (netisolate.uid_count >= FOLKPATCH_NETISOLATE_MAX_UIDS) {
-        spin_unlock_irqrestore(&netisolate.lock, flags);
+        kp_private_spin_unlock(&netisolate.lock, flags);
         return -ENOSPC;
     }
     netisolate.uids[netisolate.uid_count++] = uid;
-    spin_unlock_irqrestore(&netisolate.lock, flags);
+    kp_private_spin_unlock(&netisolate.lock, flags);
     return 0;
 }
 
@@ -185,16 +186,16 @@ long folkpatch_netisolate_uid_remove(uid_t uid)
 
     if (!uid) return -EINVAL;
     folkpatch_netisolate_state_init();
-    flags = spin_lock_irqsave(&netisolate.lock);
+    flags = kp_private_spin_lock(&netisolate.lock);
     for (i = 0; i < netisolate.uid_count; i++) {
         if (netisolate.uids[i] == uid) {
             netisolate.uid_count--;
             netisolate.uids[i] = netisolate.uids[netisolate.uid_count];
-            spin_unlock_irqrestore(&netisolate.lock, flags);
+            kp_private_spin_unlock(&netisolate.lock, flags);
             return 0;
         }
     }
-    spin_unlock_irqrestore(&netisolate.lock, flags);
+    kp_private_spin_unlock(&netisolate.lock, flags);
     return -ENOENT;
 }
 
@@ -210,19 +211,19 @@ long folkpatch_netisolate_uid_list(char __user *out, int out_len)
     folkpatch_netisolate_state_init();
     buffer = vmalloc(FOLKPATCH_NETISOLATE_MAX_UIDS * 12);
     if (!buffer) return -ENOMEM;
-    flags = spin_lock_irqsave(&netisolate.lock);
+    flags = kp_private_spin_lock(&netisolate.lock);
     for (i = 0; i < netisolate.uid_count; i++) {
         int remaining = FOLKPATCH_NETISOLATE_MAX_UIDS * 12 - pos;
         int written = snprintf(buffer + pos, remaining,
                                "%u\n", netisolate.uids[i]);
         if (written < 0 || written >= remaining) {
-            spin_unlock_irqrestore(&netisolate.lock, flags);
+            kp_private_spin_unlock(&netisolate.lock, flags);
             vfree(buffer);
             return -ENOBUFS;
         }
         pos += written;
     }
-    spin_unlock_irqrestore(&netisolate.lock, flags);
+    kp_private_spin_unlock(&netisolate.lock, flags);
     if (pos > out_len) {
         vfree(buffer);
         return -ENOBUFS;
@@ -235,8 +236,8 @@ long folkpatch_netisolate_uid_list(char __user *out, int out_len)
 long folkpatch_netisolate_uid_clear(void)
 {
     folkpatch_netisolate_state_init();
-    unsigned long flags = spin_lock_irqsave(&netisolate.lock);
+    unsigned long flags = kp_private_spin_lock(&netisolate.lock);
     netisolate.uid_count = 0;
-    spin_unlock_irqrestore(&netisolate.lock, flags);
+    kp_private_spin_unlock(&netisolate.lock, flags);
     return 0;
 }
