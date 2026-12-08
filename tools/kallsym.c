@@ -861,8 +861,18 @@ static int correct_addresses_or_offsets_by_vectors(kallsym_t *info, char *img, i
 
         for (pos = search_start; pos < search_end; pos += elem_size) {
             int32_t vector_offset = uint_unpack(img + pos + vector_index * elem_size, elem_size, info->is_be) - base;
-            int32_t vector_next_offset =
-                uint_unpack(img + pos + vector_index * elem_size + elem_size, elem_size, info->is_be) - base;
+            int32_t vector_next_offset = vector_offset;
+            // LTO/ICF or CONFIG_KALLSYMS_ALL=n tables may alias several names
+            // to the 'vectors' address; the real section size runs to the
+            // first entry at a DIFFERENT address, so skip same-address aliases.
+            for (int32_t j = vector_index + 1; j < vector_index + 16; j++) {
+                if (pos + (j + 1) * elem_size > imglen) break;
+                int32_t cand = uint_unpack(img + pos + j * elem_size, elem_size, info->is_be) - base;
+                if (cand != vector_offset) {
+                    vector_next_offset = cand;
+                    break;
+                }
+            }
             if (vector_next_offset - vector_offset >= 0x600 && (vector_offset & ((1 << 11) - 1)) == 0) {
                 int32_t pid_vnr_offset =
                     uint_unpack(img + pos + pid_vnr_index * elem_size, elem_size, info->is_be) - base;
